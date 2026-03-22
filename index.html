@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>1초 아트 - Liquid Art HD</title>
+    
+    <!-- PWA Meta Tags -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0a0a0a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="icon.png">
+
+    <style>
+        :root {
+            --bg-color: #0a0a0a;
+            --text-color: rgba(255, 255, 255, 0.4);
+            --accent-color: #00d2ff;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            position: fixed; /* 모바일 바운스 방지 */
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            filter: blur(20px) contrast(30);
+            background: var(--bg-color);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #ui-panel {
+            position: absolute;
+            bottom: calc(30px + env(safe-area-inset-bottom));
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            z-index: 100;
+            width: 100%;
+            max-width: 400px;
+            padding: 0 20px;
+        }
+
+        .controls-row {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            width: 100%;
+            justify-content: center;
+        }
+
+        button {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: var(--text-color);
+            padding: 12px 24px;
+            border-radius: 30px;
+            font-size: 0.85rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(10px);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            white-space: nowrap;
+        }
+
+        button:active {
+            transform: scale(0.95);
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        button.active {
+            background: var(--accent-color);
+            color: black;
+            border-color: var(--accent-color);
+            font-weight: bold;
+        }
+
+        .flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 200;
+        }
+
+        @keyframes flash-anim {
+            0% { opacity: 0.8; }
+            100% { opacity: 0; }
+        }
+
+        .hint {
+            font-size: 0.7rem;
+            color: var(--text-color);
+            letter-spacing: 0.1em;
+            text-transform: lowercase;
+            margin-top: 5px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="flash" class="flash"></div>
+
+    <div id="canvas-container">
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <div id="ui-panel">
+        <div class="controls-row">
+            <button id="btn-toggle-draw" class="active">Drawing: ON</button>
+            <button id="btn-clear">Clear</button>
+            <button id="btn-save">Save HD</button>
+        </div>
+        
+        <p class="hint">touch or press any key to create<br>install from home screen for app experience</p>
+    </div>
+
+    <script>
+        // PWA Service Worker Registration
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW reg error:', err));
+            });
+        }
+
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); // 성능 최적화
+        const container = document.getElementById('canvas-container');
+        const flash = document.getElementById('flash');
+        
+        const btnToggleDraw = document.getElementById('btn-toggle-draw');
+        const btnClear = document.getElementById('btn-clear');
+        const btnSave = document.getElementById('btn-save');
+
+        let width, height;
+        let dpr = window.devicePixelRatio || 1;
+        let particles = [];
+        let hue = Math.random() * 360;
+        let isPointerDown = false;
+        let lastPointerPos = { x: 0, y: 0 };
+        let drawEnabled = true;
+
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playTone(freq, volume) {
+            if (!audioCtx) return;
+            
+            // 초기 버전의 순수한 Sine 파동으로 복구
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            
+            gainNode.gain.setValueAtTime(volume, audioCtx.currentTime);
+            // 초기 버전의 엔벨로프: 1.5초 동안 지수적으로 감쇠
+            gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 1.5);
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 1.5);
+        }
+
+        class Particle {
+            constructor(x, y, color, size, velocity, isTemporary = false) {
+                this.x = x * dpr;
+                this.y = y * dpr;
+                this.color = color;
+                this.baseSize = size * dpr;
+                this.size = this.baseSize;
+                this.velocity = {
+                    x: velocity.x * dpr,
+                    y: velocity.y * dpr
+                };
+                this.isTemporary = isTemporary;
+                this.life = 1.0;
+                // 잔상을 더욱 길게 남기기 위해 decay 값을 대폭 하향 조정
+                // 기존 0.003~0.006 -> 0.0015~0.003
+                this.decay = 0.0015 + Math.random() * 0.0015;
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.velocity.x *= 0.98;
+                this.velocity.y *= 0.98;
+                if (this.isTemporary) {
+                    this.life -= this.decay;
+                    this.size = this.baseSize * this.life;
+                }
+            }
+
+            draw(targetCtx = ctx, scale = 1) {
+                if (this.isTemporary && this.life <= 0) return;
+                targetCtx.beginPath();
+                targetCtx.arc(this.x * scale, this.y * scale, Math.max(0.1, this.size * scale), 0, Math.PI * 2);
+                targetCtx.fillStyle = this.color;
+                targetCtx.fill();
+            }
+        }
+
+        function resize() {
+            dpr = window.devicePixelRatio || 1;
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+            ctx.fillStyle = '#0a0a0a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function createParticles(x, y, count = 1, forceTemporary = false) {
+            initAudio();
+            hue = (hue + 2) % 360;
+            const color = `hsl(${hue}, 80%, 60%)`;
+            const isTemp = forceTemporary || !drawEnabled;
+
+            for (let i = 0; i < count; i++) {
+                const size = 20 + Math.random() * 50;
+                const velocity = {
+                    x: (Math.random() - 0.5) * 3,
+                    y: (Math.random() - 0.5) * 3
+                };
+                particles.push(new Particle(x, y, color, size, velocity, isTemp));
+            }
+
+            const freq = 300 + (1 - y / height) * 600;
+            playTone(freq, isTemp ? 0.01 : 0.02);
+        }
+
+        function animate() {
+            ctx.fillStyle = '#0a0a0a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw();
+                if (p.isTemporary && p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+            requestAnimationFrame(animate);
+        }
+
+        function saveImage() {
+            flash.style.animation = 'none';
+            flash.offsetHeight;
+            flash.style.animation = 'flash-anim 0.5s ease-out';
+            const saveScale = 2; 
+            const offscreen = document.createElement('canvas');
+            offscreen.width = canvas.width * saveScale;
+            offscreen.height = canvas.height * saveScale;
+            const octx = offscreen.getContext('2d');
+            octx.fillStyle = '#0a0a0a';
+            octx.fillRect(0, 0, offscreen.width, offscreen.height);
+            const blurRadius = 20 * dpr * saveScale;
+            octx.filter = `blur(${blurRadius}px) contrast(30)`;
+            particles.forEach(p => p.draw(octx, saveScale));
+            octx.filter = 'none';
+            const link = document.createElement('a');
+            link.download = `art-hd-${Date.now()}.png`;
+            link.href = offscreen.toDataURL('image/png', 1.0);
+            link.click();
+        }
+
+        window.addEventListener('resize', resize);
+        const updatePointer = (e) => {
+            const x = e.clientX || (e.touches && e.touches[0].clientX);
+            const y = e.clientY || (e.touches && e.touches[0].clientY);
+            if (x !== undefined && y !== undefined) {
+                lastPointerPos = { x, y };
+                createParticles(x, y, isPointerDown ? 1 : 1);
+            }
+        };
+        window.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('#ui-panel')) return;
+            isPointerDown = true;
+            updatePointer(e);
+        });
+        window.addEventListener('pointermove', updatePointer);
+        window.addEventListener('pointerup', () => isPointerDown = false);
+        window.addEventListener('keydown', (e) => {
+            const rx = Math.random() * width;
+            const ry = Math.random() * height;
+            createParticles(rx, ry, 3);
+        });
+
+        btnToggleDraw.onclick = () => {
+            drawEnabled = !drawEnabled;
+            btnToggleDraw.innerText = `Drawing: ${drawEnabled ? 'ON' : 'OFF'}`;
+            btnToggleDraw.classList.toggle('active', drawEnabled);
+        };
+        btnClear.onclick = () => {
+            particles = [];
+            resize();
+        };
+        btnSave.onclick = saveImage;
+
+        resize();
+        animate();
+        document.addEventListener('touchmove', (e) => {
+            if (!e.target.closest('#ui-panel')) e.preventDefault();
+        }, { passive: false });
+    </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "1초 아트 - Liquid Art HD",
+  "short_name": "1s Art",
+  "description": "감각적인 액체 드로잉 체험",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0a0a",
+  "theme_color": "#00d2ff",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}
